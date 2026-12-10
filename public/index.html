@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LymphoScope — Metastasis Staging & Heatmap</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">LS</div>
+      <div>
+        <h1>LymphoScope</h1>
+        <p>AI-Powered Lymph Node Metastasis Staging &amp; Heatmap Analysis</p>
+      </div>
+    </div>
+    <div class="status-pills">
+      <span class="pill pill-active" id="modelStatus">Model 1: Loading...</span>
+      <span class="pill pill-pending">Model 2 (TIL): Pending</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="card">
+        <h2>1. Upload Tissue Image</h2>
+        <label class="dropzone" id="dropzone" for="fileInput">
+          <input type="file" id="fileInput" accept="image/*,.tif,.tiff" hidden />
+          <div class="dropzone-icon">+</div>
+          <div class="dropzone-text" id="fileLabel">
+            <strong>Click to upload</strong> or drag &amp; drop<br />
+            <span>PNG, JPG, TIFF, WebP</span>
+          </div>
+        </label>
+
+        <div class="control-group">
+          <label for="magnification">Slide Magnification (Scale)</label>
+          <select id="magnification">
+            <option value="0.243" selected>40x — 0.243 µm/px (Camelyon17 native)</option>
+            <option value="0.486">20x — 0.486 µm/px</option>
+            <option value="0.972">10x — 0.972 µm/px</option>
+            <option value="1.944">5x — 1.944 µm/px</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label for="threshold">
+            Tumor Probability Threshold: <strong id="thresholdVal">0.50</strong>
+          </label>
+          <input type="range" id="threshold" min="0.20" max="0.85" step="0.05" value="0.50" />
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="stainNormalize" checked />
+          <span>H&amp;E Stain Normalization (Reinhard)</span>
+        </label>
+
+        <button class="btn-primary" id="analyzeBtn" disabled>Analyze Tissue</button>
+      </section>
+    </aside>
+
+    <section class="workspace">
+      <div class="card stage-card" id="stageCard">
+        <div class="stage-header">
+          <div>
+            <span class="eyebrow">Metastasis Stage</span>
+            <div class="stage-row">
+              <span class="stage-badge stage-neutral" id="stageBadge">Ready</span>
+              <span class="stage-desc" id="stageDesc">Upload a tissue image or select a sample to begin.</span>
+            </div>
+          </div>
+          <div class="timing" id="elapsedBadge"></div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <span class="kpi-label">Largest Deposit</span>
+            <strong class="kpi-val" id="kpiDiameter">—</strong>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Est. Tumor Cells</span>
+            <strong class="kpi-val" id="kpiCells">—</strong>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Total Tumor Area</span>
+            <strong class="kpi-val" id="kpiArea">—</strong>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Tumor Patches</span>
+            <strong class="kpi-val" id="kpiPosPatches">—</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="card viewer-card">
+        <div class="viewer-toolbar">
+          <h2>Visual Heatmap</h2>
+          <div class="viewer-controls">
+            <div class="segmented" id="baseLayerSwitch">
+              <button type="button" class="seg-btn active" data-layer="normalized">Stain-Normalized</button>
+              <button type="button" class="seg-btn" data-layer="original">Original</button>
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="toggleHeatmap" checked />
+              <span>Show Heatmap</span>
+            </label>
+            <label class="opacity-control">
+              <span>Opacity</span>
+              <input type="range" id="heatmapOpacity" min="0" max="1" step="0.05" value="0.85" />
+            </label>
+            <a class="btn-secondary disabled" id="downloadNormBtn" download="lymphoscope_normalized.png">Download Stained PNG</a>
+            <a class="btn-secondary disabled" id="downloadBtn" download="lymphoscope_heatmap.png">Download Heatmap PNG</a>
+          </div>
+        </div>
+
+        <div class="viewer-stage" id="viewerStage">
+          <div class="empty-state" id="emptyState">
+            No image analyzed yet.
+          </div>
+          <div class="image-stack hidden" id="imageStack">
+            <img id="originalImg" alt="Original tissue" />
+            <img id="heatmapImg" alt="Tumor heatmap overlay" />
+          </div>
+          <div class="loader hidden" id="loader">
+            <div class="spinner"></div>
+            <span>Slicing patches &amp; running DenseNet-121 ONNX...</span>
+          </div>
+        </div>
+
+        <div class="legend">
+          <span>Normal (&lt;15%)</span>
+          <div class="legend-bar"></div>
+          <span>High Tumor Probability (50–100%)</span>
+        </div>
+      </div>
+
+      <div class="bottom-grid">
+        <div class="card">
+          <h2>Patch &amp; Deposit Details</h2>
+          <div class="stats-list" id="patchStats">
+            <div><span>Grid Size</span><strong>—</strong></div>
+            <div><span>Tissue Patches</span><strong>—</strong></div>
+            <div><span>Background Skipped</span><strong>—</strong></div>
+            <div><span>Uncertain (Referred)</span><strong>—</strong></div>
+          </div>
+          <div id="depositsSection" class="hidden">
+            <h3>Detected Tumor Deposits</h3>
+            <table class="deposits-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Diameter</th>
+                  <th>Area</th>
+                  <th>Patches</th>
+                  <th>Max Prob</th>
+                </tr>
+              </thead>
+              <tbody id="depositsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card til-card">
+          <h2>Immune Infiltration (TIL Score)</h2>
+          <div class="til-placeholder">
+            <span class="pill pill-pending">Model 2 Pending</span>
+            <p>
+              Lymphocyte detection (TIGER U-Net) and TIL density scoring
+              (<strong>cells/mm² &rarr; Low / Medium / High</strong>) will appear here once Model 2 is integrated.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
